@@ -1,0 +1,6 @@
+# Core numerics and plots
+numpy>=1.24
+matplotlib>=3.7
+
+# Run the narrative notebook locally
+jupyter>=1.0
