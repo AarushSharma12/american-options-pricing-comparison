@@ -11,6 +11,7 @@ sys.path.insert(0, str(_ROOT / "src"))
 from american_options import (  # noqa: E402
     american_put_finite_difference,
     lsm_american_put,
+    lsm_regression_exercise_boundary,
     payoff_put,
     poly_basis,
     simulate_gbm_paths,
@@ -84,6 +85,32 @@ class TestAmericanOptions(unittest.TestCase):
         self.assertEqual(S_paths.shape, (SMALL_PATHS, n_steps + 1))
         np.testing.assert_allclose(S_paths[:, 0], 50.0)
         self.assertTrue(np.all(S_paths > 0))
+
+    def test_lsm_regression_boundary(self):
+        K, T = 100.0, 1.0
+        dt = T / 40
+        S_paths = simulate_gbm_paths(
+            S0=100.0, r=0.05, sigma=0.3, T=T, n_steps=40, n_paths=8_000,
+            rng=np.random.default_rng(42),
+        )
+        _, _, _, coefs = lsm_american_put(
+            S_paths, K=K, r=0.05, dt=dt, basis_degree=2
+        )
+        tau, Sstar = lsm_regression_exercise_boundary(coefs, K, T, dt)
+
+        self.assertIsInstance(tau, np.ndarray)
+        self.assertIsInstance(Sstar, np.ndarray)
+        self.assertGreater(len(tau), 0)
+        self.assertEqual(tau.shape, Sstar.shape)
+        self.assertTrue(np.all(np.diff(tau) >= 0))
+        self.assertTrue(np.all(Sstar < K))
+        self.assertTrue(np.all(Sstar > 0))
+        for tau_n, spot in zip(tau, Sstar):
+            n = int(round((T - tau_n) / dt))
+            coef = coefs[n]
+            self.assertIsNotNone(coef)
+            continuation = (poly_basis(np.array([spot]), len(coef) - 1) @ coef)[0]
+            self.assertGreaterEqual(K - spot + 1e-9, continuation)
 
     def test_lsm_exactly_one_exercise_indicator_per_path(self):
         rng = np.random.default_rng(99)

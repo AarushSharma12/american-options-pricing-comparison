@@ -39,7 +39,7 @@ cells.append(
     md(
         r"""# American Option Pricing: Finite Difference vs. Least-Squares Monte Carlo
 
-**American put under GBM:** compare **implicit FD** (backward PDE on a spot / time-to-maturity grid) and **Longstaff–Schwartz LSM** (paths + backward regression)—prices at $S_0$, early-exercise boundary **proxies**, and sample paths with LSM exercise markers. Numerics live in `src/american_options.py`; this notebook is the walkthrough."""
+**American put under GBM:** compare **implicit FD** (backward PDE on a spot / time-to-maturity grid) and **Longstaff–Schwartz LSM** (paths + backward regression)—prices at $S_0$, early-exercise boundaries, and sample paths with LSM exercise markers. Numerics live in `src/american_options.py`; this notebook is the walkthrough."""
     )
 )
 
@@ -71,7 +71,7 @@ cells.append(
 
 **LSM.** Paths are generated with exact transition over equal $\Delta t$. Backward induction: only in-the-money paths that are still alive enter the least-squares regression of continuation value on a low-order polynomial in $S$. Exercise if intrinsic $\ge$ fitted continuation.
 
-**Boundary (LSM).** Exercise locations are noisy; we summarize exercised spots at each time with a high empirical quantile (here ~80th percentile) and apply a short rolling median for a smoother curve to compare visually with the FD boundary.""",
+**Boundary (LSM).** On each date, solve for the spot where intrinsic value equals the regression's fitted continuation value. We approximate this level set on a dense spot grid by taking the largest in-the-money spot satisfying intrinsic $\ge$ fitted continuation. This reads the boundary directly from the fitted LSM exercise rule and inherits its regression and basis error. The 80th percentile of exercised spots, with a short rolling median, is retained only as a cross-check.""",
     )
 )
 
@@ -109,6 +109,7 @@ from american_options import (
     extract_fd_exercise_boundary,
     lsm_american_put,
     lsm_implied_exercise_boundary,
+    lsm_regression_exercise_boundary,
     mask_path_after_exercise,
     rolling_median,
     simulate_gbm_paths,
@@ -144,7 +145,8 @@ cells.append(
 | `simulate_gbm_paths` | Risk-neutral GBM paths (vectorized) |
 | `poly_basis` | Polynomial basis for LSM regression |
 | `lsm_american_put` | LSM price, exercise indices, regression coefficients |
-| `lsm_implied_exercise_boundary` | Quantile-based boundary from exercise decisions |
+| `lsm_regression_exercise_boundary` | Boundary implied by intrinsic = fitted continuation |
+| `lsm_implied_exercise_boundary` | Quantile summary of exercised spots (cross-check) |
 | `mask_path_after_exercise` | NaN mask after first exercise for plotting |
 | `rolling_median` | Smoothing without extra dependencies |
 
@@ -156,7 +158,7 @@ cells.append(
     md(
         """## 5. Experiment configuration
 
-Parameters illustrate a **long-dated, in-the-money put** ($S_0 < K$) where early exercise is relevant. The FD grid uses moderate $M$ and $N$ for a stable implicit scheme; LSM uses many paths to reduce Monte Carlo noise. Varying `M`, `N`, `N_PATHS`, `N_STEPS`, basis degree, or boundary quantile trades accuracy against runtime and smoothness.""",
+Parameters illustrate a **long-dated, in-the-money put** ($S_0 < K$) where early exercise is relevant. The FD grid uses moderate $M$ and $N$ for a stable implicit scheme; LSM uses many paths to reduce Monte Carlo noise. Varying `M`, `N`, `N_PATHS`, `N_STEPS`, or basis degree trades accuracy against runtime. The boundary quantile affects only the exercised-spot cross-check.""",
     )
 )
 
@@ -270,13 +272,17 @@ cells.append(
     md(
         """### 6.4 Early exercise boundary comparison
 
-FD boundary is a direct read from the PDE surface. The LSM boundary is a **proxy**: exercise decisions are pathwise noisy, so we use a quantile of exercised spots per time step and light smoothing. Shape agreement is more informative than pointwise overlap.""",
+The FD boundary is read from the PDE surface. The LSM boundary is read directly from the fitted exercise rule: on each date, find the largest in-the-money spot where intrinsic value is at least fitted continuation. The dashed curve approximates the level set **intrinsic = continuation**; the faint dotted curve shows the smoothed 80th percentile of exercised spots only as a cross-check.
+
+With the default parameters, the regression boundary lies below the FD boundary on most dates (about 90%), so LSM generally exercises later. This is consistent with its lower, low-biased price. The diagnostics below interpolate FD at the regression dates and compare the regression boundary with the unsmoothed 80th-percentile summary on shared dates.""",
     )
 )
 
 cells.append(
     code(
-        r"""tau_lsm, Sstar_lsm_raw = lsm_implied_exercise_boundary(
+        r"""tau_lsm_reg, Sstar_lsm_reg = lsm_regression_exercise_boundary(_coefs, K, T, DT)
+
+tau_lsm, Sstar_lsm_raw = lsm_implied_exercise_boundary(
     S_paths,
     stop,
     DT,
@@ -293,14 +299,22 @@ else:
     tau_lsm_plot = tau_lsm
 
 fig, ax = plt.subplots(figsize=(9, 5))
-ax.plot(tau_b_fd, Sstar_fd, label=r"FD boundary $S^*_{\mathrm{FD}}(\tau)$", color="C0")
+ax.plot(tau_b_fd, Sstar_fd, label=r"FD boundary $S^*_{\mathrm{FD}}(\tau)$", color="C0", linestyle="-")
+ax.plot(
+    tau_lsm_reg,
+    Sstar_lsm_reg,
+    "--",
+    label="LSM boundary (regression: intrinsic = continuation)",
+    color="C1",
+)
 if len(Sstar_lsm_plot) > 0:
     ax.plot(
         tau_lsm_plot,
         Sstar_lsm_plot,
-        "--",
-        label=r"LSM implied boundary $S^*_{\mathrm{LSM}}(\tau)$ (smoothed)",
-        color="C1",
+        ":",
+        label="LSM 80th-pct of exercised spots (cross-check)",
+        color="gray",
+        alpha=0.45,
     )
 ax.set_xlabel(r"Time to maturity $\tau$ (years)")
 ax.set_ylabel(r"Exercise boundary $S^*(\tau)$")
@@ -311,7 +325,32 @@ fig.tight_layout()
 fig.savefig(FIG_DIR / "boundary_fd_vs_lsm.png", dpi=150)
 plt.show()
 
-print(f"LSM boundary points used: {len(Sstar_lsm_raw)}")""",
+print(f"LSM regression boundary dates: {len(tau_lsm_reg)}")
+if len(tau_lsm_reg) > 0:
+    Sstar_fd_at_lsm = np.interp(tau_lsm_reg, tau_b_fd, Sstar_fd)
+    gap_fd_lsm = Sstar_fd_at_lsm - Sstar_lsm_reg
+    n_below = np.count_nonzero(gap_fd_lsm > 0)
+    max_gap_idx = np.argmax(gap_fd_lsm)
+    print(
+        "LSM regression boundary < FD boundary: "
+        f"{n_below}/{len(tau_lsm_reg)} dates ({n_below / len(tau_lsm_reg):.2%})"
+    )
+    print(
+        f"Max gap (FD - LSM regression): {gap_fd_lsm[max_gap_idx]:.6f} "
+        f"at tau={tau_lsm_reg[max_gap_idx]:.2f} years"
+    )
+else:
+    print("FD comparison unavailable: no LSM regression boundary dates.")
+
+tau_shared, idx_reg, idx_pct = np.intersect1d(tau_lsm_reg, tau_lsm, return_indices=True)
+if len(tau_shared) > 0:
+    mean_reg_minus_pct = np.mean(Sstar_lsm_reg[idx_reg] - Sstar_lsm_raw[idx_pct])
+    print(
+        f"Mean (regression - 80th-pct): {mean_reg_minus_pct:.6f} "
+        f"across {len(tau_shared)} shared dates"
+    )
+else:
+    print("Mean (regression - 80th-pct) unavailable: no shared dates.")""",
     )
 )
 
@@ -354,9 +393,11 @@ cells.append(
 
 **Why prices differ slightly.** FD bias comes from grid spacing, domain truncation at $S_{\max}$, and the implicit Euler time step. LSM carries low bias from sub-optimal exercise rules estimated from finite simulations, plus Monte Carlo variance. They measure the same target but not with identical numerical error.
 
-**Tradeoffs.** FD is efficient in low dimensions and yields a full surface and smooth boundary proxy, but scales poorly in multiple factors. LSM handles path dependence and high-dimensional models more naturally but needs many paths and careful basis design.
+**Exercise boundaries.** The LSM boundary is read directly from its fitted exercise rule, at intrinsic = fitted continuation. With these defaults, it lies below FD for most of the option's life (about 90% of dates), indicating later exercise and agreeing with the lower LSM price. It is slightly above FD only near the beginning of the contract. The 80th-percentile curve is a cross-check and tends to sit below the regression boundary because it summarizes exercised spots inside the exercise region.
 
-**Sensitivity.** Finer FD grids and larger $S_{\max}$ typically reduce spatial truncation error. More LSM paths reduce variance; more time steps can change exercise opportunity sets. Higher-degree bases can overfit; the 80th-percentile boundary is a tuning knob—higher quantiles track upper envelopes of exercised spots.
+**Tradeoffs.** FD is efficient in low dimensions and yields a full surface and a boundary from the grid, but scales poorly in multiple factors. LSM handles path dependence and high-dimensional models more naturally but needs many paths and careful basis design.
+
+**Sensitivity.** Finer FD grids and larger $S_{\max}$ typically reduce spatial truncation error. More LSM paths reduce variance; more time steps can change exercise opportunity sets. The regression boundary inherits finite-sample and basis error; higher-degree bases can overfit. A finer spot grid improves resolution when extracting this boundary without changing the fitted exercise rule or price. Changing the 80th percentile or its smoothing affects only the cross-check.
 
 **Future improvements.** Adaptive meshing or PSOR for the LCP formulation, antithetic/control variates for LSM, confidence bands from batching paths, and cross-checks against binomial trees or benchmark parameters from literature.""",
     )
@@ -366,7 +407,7 @@ cells.append(
     md(
         """## 8. Conclusion
 
-For a long-dated American put under GBM, implicit Euler finite differences and Longstaff–Schwartz Monte Carlo produce **close option values** at $S_0$, with **qualitatively similar** early-exercise boundaries once LSM exercise noise is aggregated. The side-by-side comparison highlights standard discretization and simulation tradeoffs used in derivatives pricing practice.""",
+For a long-dated American put under GBM, implicit Euler finite differences and Longstaff–Schwartz Monte Carlo produce **close option values** at $S_0$ (about 10.77 and 10.72, a 0.5% gap). Reading the LSM boundary directly from **intrinsic = fitted continuation** shows that it lies below the FD boundary on most dates: LSM generally exercises later, consistent with its lower, low-biased price. The 80th-percentile summary remains a secondary cross-check. This comparison exposes the effect of regression and basis error on the exercise rule while leaving both pricing methods unchanged.""",
     )
 )
 

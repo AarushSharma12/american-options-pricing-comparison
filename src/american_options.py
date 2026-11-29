@@ -249,6 +249,66 @@ def mask_path_after_exercise(stop_matrix: np.ndarray) -> tuple[np.ndarray, np.nd
     return A, first
 
 
+def lsm_regression_exercise_boundary(
+    coef_list: list[np.ndarray | None],
+    K: float,
+    T: float,
+    dt: float,
+    S_min: float = 1e-6,
+    n_grid: int = 20001,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Extract the exercise boundary implied by the fitted LSM regression rule.
+
+    Parameters
+    ----------
+    coef_list : list of ndarray or None
+        Continuation-value polynomial coefficients at each exercise time index,
+        in increasing power order. Dates with no fitted regression are skipped.
+    K : float
+        Put strike.
+    T : float
+        Time to maturity at inception.
+    dt : float
+        Time between exercise dates.
+    S_min : float, optional
+        Lower endpoint of the spot grid.
+    n_grid : int, optional
+        Number of evenly spaced grid points from ``S_min`` to ``K``.
+
+    Returns
+    -------
+    tau : ndarray
+        Remaining maturities ``T - n * dt``, sorted in ascending order.
+    Sstar : ndarray
+        Largest in-the-money grid spot satisfying intrinsic value greater than
+        or equal to fitted continuation. Dates with no such spot are omitted.
+
+    Notes
+    -----
+    This is a grid approximation of the fitted LSM exercise-rule boundary
+    (intrinsic = continuation), not a statistical summary of exercised spots.
+    The strike endpoint is excluded because the exercise rule requires ``S < K``.
+    """
+    grid = np.linspace(S_min, K, n_grid)
+    tau_vals: list[float] = []
+    Sstar_vals: list[float] = []
+
+    for n, coef in enumerate(coef_list):
+        if coef is None:
+            continue
+        cont = poly_basis(grid, len(coef) - 1) @ coef
+        exercise = (grid < K) & ((K - grid) >= cont)
+        if not np.any(exercise):
+            continue
+        tau_vals.append(T - n * dt)
+        Sstar_vals.append(float(np.max(grid[exercise])))
+
+    tau_arr = np.array(tau_vals)
+    Sstar_arr = np.array(Sstar_vals)
+    order = np.argsort(tau_arr)
+    return tau_arr[order], Sstar_arr[order]
+
+
 def lsm_implied_exercise_boundary(
     S_paths: np.ndarray,
     stop: np.ndarray,

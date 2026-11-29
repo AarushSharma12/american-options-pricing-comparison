@@ -1,6 +1,6 @@
 # American Option Pricing: FD vs. LSM
 
-This project prices the **same American put** under **Black–Scholes–Merton (GBM)** dynamics with two standard methods—**implicit finite differences (FD)** on a spot / time-to-maturity grid and **Longstaff–Schwartz least-squares Monte Carlo (LSM)**—and compares **prices at $S_0$**, **early-exercise boundary proxies**, and **sample paths** with LSM exercise times. Implementation is in `src/`; `notebook/` holds the Jupyter walkthrough (parameters, comparison, figures).
+This project prices the **same American put** under **Black–Scholes–Merton (GBM)** dynamics with two standard methods—**implicit finite differences (FD)** on a spot / time-to-maturity grid and **Longstaff–Schwartz least-squares Monte Carlo (LSM)**—and compares **prices at $S_0$**, **early-exercise boundaries**, and **sample paths** with LSM exercise times. Implementation is in `src/`; `notebook/` holds the Jupyter walkthrough (parameters, comparison, figures).
 
 ## Why American options are harder
 
@@ -12,7 +12,7 @@ A **European** put is priced off the terminal payoff distribution only. An **Ame
 |---|-----------------------------|----------------------------|
 | **Idea** | Discretize backward PDE; after each implicit step enforce $V \ge$ intrinsic (American constraint). | Simulate risk-neutral paths; backward regression of continuation value on basis functions; exercise when intrinsic wins. |
 | **Strengths** | Full $(\tau,S)$ surface; smooth boundary read-off from the grid (up to discretization). | Extends naturally to path-dependent / higher-dimensional models; only needs paths + basis choice. |
-| **Caveats** | Truncation at $S_{\max}$, grid error, timestep bias. | Sub-optimal exercise from finite-sample regression; Monte Carlo noise; boundary is a **statistical proxy**, not a PDE level set. |
+| **Caveats** | Truncation at $S_{\max}$, grid error, timestep bias. | Sub-optimal exercise from finite-sample regression; Monte Carlo noise; boundary is the **level set of the fitted regression rule**, so it inherits regression and basis error. |
 
 ## Key findings (default parameters)
 
@@ -24,7 +24,7 @@ Defaults match the notebook (`S_0=100`, `K=110`, `r=3%`, `σ=10%`, `T=10` years,
 | LSM price at $S_0$ | **~10.72** |
 | Absolute gap | **~0.06** (~0.5% vs FD) |
 
-The two methods target the same fair value but not the same numerical error; agreement within discretization + MC noise is the sanity check. Boundary plots are **qualitative**—especially for LSM, which aggregates noisy exercise decisions.
+The two methods target the same fair value but not the same numerical error; agreement within discretization + MC noise is the sanity check. The LSM boundary is read directly from its fitted exercise rule: intrinsic value equals fitted continuation. Its accuracy depends on the regression and basis choice; the smoothed 80th percentile of exercised spots is shown only as a cross-check.
 
 ## Repository layout
 
@@ -76,7 +76,7 @@ python3 scripts/build_notebook.py
 
 ## Results snapshot
 
-At default parameters, FD and LSM agree at $S_0$ within about **0.5%**; the boundary chart contrasts a smooth FD free boundary with LSM’s exercise-based **statistical proxy** (noisy by construction—not meant to coincide exactly with the PDE curve).
+At default parameters, FD and LSM agree at $S_0$ within about **0.5%**. The chart compares the FD boundary with the **regression-implied LSM boundary**, computed on each date from the largest in-the-money spot where intrinsic value is at least fitted continuation. The LSM boundary lies below FD on most dates, indicating later exercise, consistent with the lower LSM price. The faint 80th-percentile curve is a cross-check on exercised spots.
 
 <p align="center">
   <img src="figures/boundary_fd_vs_lsm.png" alt="Early exercise boundary: FD vs LSM" width="420" />
@@ -89,6 +89,7 @@ At default parameters, FD and LSM agree at $S_0$ within about **0.5%**; the boun
 - Risk-neutral GBM and American put payoffs
 - Implicit FD + tridiagonal linear algebra for constrained PDE evolution
 - Longstaff–Schwartz backward induction, polynomial basis, exercise policy
+- Regression-implied exercise boundaries with `lsm_regression_exercise_boundary`
 - Reproducibility: explicit seeds, single parameter block, saved figures
 - Separation of **library code** (`src/`), **narrative** (`notebook/`), and **checks** (`tests/`)
 
